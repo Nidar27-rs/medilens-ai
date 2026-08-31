@@ -7,6 +7,7 @@ import Patients from "./pages/Patients";
 import UploadReport from "./pages/UploadReport";
 import Reports from "./pages/Reports";
 import PatientHistory from "./pages/PatientHistory";
+import VoiceAssistant from "./pages/VoiceAssistant";
 
 function App() {
   return (
@@ -28,6 +29,8 @@ function App() {
               <Route path="/upload" element={<UploadReport />} />
               <Route path="/reports" element={<Reports />} />
               <Route path="/patient/:id" element={<PatientHistory />} />
+              <Route path="/assistant/:id" element={<VoiceAssistant />}
+/>
             </Routes>
 
           </div>

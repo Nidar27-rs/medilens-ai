@@ -1,3 +1,4 @@
+from routes.assistant import router as assistant_router
 from routes.upload import router as upload_router
 from database import patients, reports
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,6 +25,7 @@ app.add_middleware(
 )
 app.include_router(upload_router)
 app.include_router(reports_router)
+app.include_router(assistant_router)
 
 @app.get("/stats")
 async def get_stats():
