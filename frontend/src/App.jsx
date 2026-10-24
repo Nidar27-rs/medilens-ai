@@ -1,3 +1,4 @@
+
 import { Routes, Route } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import Sidebar from "./components/Sidebar";
@@ -11,33 +12,26 @@ import VoiceAssistant from "./pages/VoiceAssistant";
 
 function App() {
   return (
-    <>
+    <div className="app-shell">
       <Navbar />
 
-      <div className="container-fluid">
-        <div className="row">
+      <div className="app-layout">
+        <aside className="app-sidebar">
+          <Sidebar />
+        </aside>
 
-          <div className="col-md-2 sidebar">
-            <Sidebar />
-          </div>
-
-          <div className="col-md-10 content">
-
-            <Routes>
-              <Route path="/" element={<Dashboard />} />
-              <Route path="/patients" element={<Patients />} />
-              <Route path="/upload" element={<UploadReport />} />
-              <Route path="/reports" element={<Reports />} />
-              <Route path="/patient/:id" element={<PatientHistory />} />
-              <Route path="/assistant/:id" element={<VoiceAssistant />}
-/>
-            </Routes>
-
-          </div>
-
-        </div>
+        <main className="app-main">
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/patients" element={<Patients />} />
+            <Route path="/upload" element={<UploadReport />} />
+            <Route path="/reports" element={<Reports />} />
+            <Route path="/patient/:id" element={<PatientHistory />} />
+            <Route path="/assistant/:id" element={<VoiceAssistant />} />
+          </Routes>
+        </main>
       </div>
-    </>
+    </div>
   );
 }
 

@@ -1,16 +1,38 @@
-import google.generativeai as genai
-from dotenv import load_dotenv
+
 import os
+from dotenv import load_dotenv
+from google import genai
 
 load_dotenv()
 
-genai.configure(
-    api_key=os.getenv("GEMINI_API_KEY")
-)
+api_key = os.getenv("GEMINI_API_KEY")
 
-model = genai.GenerativeModel(
-    "models/gemini-3.6-flash"
-)
+client = genai.Client(api_key=api_key) if api_key else None
+
+MODEL_NAME = "gemini-3.6-flash"
+
+
+def generate_ai_response(prompt):
+    """Generate a response using the configured Gemini model."""
+    if client is None:
+        print("Gemini Error: GEMINI_API_KEY is not configured.")
+        return None
+
+    try:
+        response = client.models.generate_content(
+            model=MODEL_NAME,
+            contents=prompt,
+        )
+
+        if response.text:
+            return response.text
+
+        print("Gemini Error: The model returned an empty response.")
+        return None
+
+    except Exception as e:
+        print("Gemini Error:", e)
+        return None
 
 
 # --------------------------------------------------
@@ -18,9 +40,7 @@ model = genai.GenerativeModel(
 # --------------------------------------------------
 
 def analyze_medical_report(report_text):
-
     prompt = f"""
-
 You are MediLens AI, a medical report explanation assistant.
 
 Analyze the following laboratory report carefully.
@@ -61,21 +81,16 @@ IMPORTANT:
 End with:
 
 Disclaimer:
-This is an AI-generated explanation for educational purposes and is not a medical diagnosis.
-
+This is an AI-generated explanation for educational purposes
+and is not a medical diagnosis.
 """
 
-    try:
+    result = generate_ai_response(prompt)
 
-        response = model.generate_content(prompt)
+    if result is not None:
+        return result
 
-        return response.text
-
-    except Exception as e:
-
-        print("Gemini Error:", e)
-
-        return "Unable to analyze the medical report."
+    return "Unable to analyze the medical report."
 
 
 # --------------------------------------------------
@@ -83,16 +98,9 @@ This is an AI-generated explanation for educational purposes and is not a medica
 # --------------------------------------------------
 
 def ask_medical_assistant(prompt):
+    result = generate_ai_response(prompt)
 
-    try:
+    if result is not None:
+        return result
 
-        response = model.generate_content(prompt)
-
-        return response.text
-
-    except Exception as e:
-
-        print("Gemini Error:", e)
-
-        return "Sorry, I could not analyze the report right now."
-    
+    return "Sorry, I could not analyze the report right now."

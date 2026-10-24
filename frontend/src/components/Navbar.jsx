@@ -1,21 +1,27 @@
+
+import { FiActivity, FiHeartPulse } from "react-icons/fi";
+
 function Navbar() {
-    return (
+  return (
+    <header className="app-navbar">
+      <div className="brand">
+        <div className="brand-icon">
+          <FiHeartPulse />
+        </div>
 
-        <nav className="navbar navbar-dark bg-primary">
+        <div className="brand-copy">
+          <span className="brand-name">MediLens AI</span>
+          <span className="brand-caption">HEALTHCARE INTELLIGENCE</span>
+        </div>
+      </div>
 
-            <div className="container-fluid">
-
-                <span className="navbar-brand mb-0 h1">
-
-                    🏥 MediLens AI
-
-                </span>
-
-            </div>
-
-        </nav>
-
-    );
+      <div className="navbar-status">
+        <span className="status-dot" />
+        <span>AI Workspace</span>
+        <FiActivity className="navbar-activity-icon" />
+      </div>
+    </header>
+  );
 }
 
 export default Navbar;

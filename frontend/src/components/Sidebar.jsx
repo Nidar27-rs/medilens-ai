@@ -1,42 +1,63 @@
-import { Link } from "react-router-dom";
+
+import { NavLink } from "react-router-dom";
+import {
+  FiGrid,
+  FiUsers,
+  FiUploadCloud,
+  FiFileText,
+  FiChevronRight,
+  FiCpu,
+} from "react-icons/fi";
+
+const navigation = [
+  { label: "Dashboard", path: "/", icon: FiGrid, end: true },
+  { label: "Patients", path: "/patients", icon: FiUsers },
+  { label: "Upload Report", path: "/upload", icon: FiUploadCloud },
+  { label: "Reports", path: "/reports", icon: FiFileText },
+];
 
 function Sidebar() {
+  return (
+    <div className="sidebar-inner">
+      <div className="sidebar-label">WORKSPACE</div>
 
-    return (
+      <nav className="sidebar-nav" aria-label="Main navigation">
+        {navigation.map((item) => {
+          const Icon = item.icon;
 
-        <div className="list-group">
-
-            <Link
-                className="list-group-item list-group-item-action"
-                to="/"
+          return (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              end={item.end}
+              className={({ isActive }) =>
+                `sidebar-link${isActive ? " active" : ""}`
+              }
             >
-                🏠 Dashboard
-            </Link>
+              <Icon className="sidebar-link-icon" />
+              <span>{item.label}</span>
+              <FiChevronRight className="sidebar-chevron" />
+            </NavLink>
+          );
+        })}
+      </nav>
 
-            <Link
-                className="list-group-item list-group-item-action"
-                to="/patients"
-            >
-                👤 Patients
-            </Link>
-
-            <Link
-                className="list-group-item list-group-item-action"
-                to="/upload"
-            >
-                📄 Upload Report
-            </Link>
-
-            <Link
-                className="list-group-item list-group-item-action"
-                to="/reports"
-            >
-                📋 Reports
-            </Link>
-
+      <div className="sidebar-ai-card">
+        <div className="sidebar-ai-icon">
+          <FiCpu />
         </div>
+        <div>
+          <div className="sidebar-ai-title">MediLens AI</div>
+          <div className="sidebar-ai-subtitle">Your health companion</div>
+        </div>
+        <span className="sidebar-ai-indicator" />
+      </div>
 
-    );
+      <div className="sidebar-footer">
+        AI-generated health explanations are educational tools, not medical diagnoses.
+      </div>
+    </div>
+  );
 }
 
 export default Sidebar;
