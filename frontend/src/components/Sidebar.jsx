@@ -1,25 +1,40 @@
-
 import { NavLink } from "react-router-dom";
 import {
   FiGrid,
   FiUsers,
   FiUploadCloud,
   FiFileText,
+  FiMic,
   FiChevronRight,
   FiCpu,
+  FiX,
 } from "react-icons/fi";
+import { useLanguage } from "../context/LanguageContext";
 
-const navigation = [
-  { label: "Dashboard", path: "/", icon: FiGrid, end: true },
-  { label: "Patients", path: "/patients", icon: FiUsers },
-  { label: "Upload Report", path: "/upload", icon: FiUploadCloud },
-  { label: "Reports", path: "/reports", icon: FiFileText },
-];
+function Sidebar({ isOpen, onClose }) {
+  const { t } = useLanguage();
 
-function Sidebar() {
+  const navigation = [
+    { label: t("navDashboard"), path: "/", icon: FiGrid, end: true },
+    { label: t("navPatients"), path: "/patients", icon: FiUsers },
+    { label: t("navUpload"), path: "/upload", icon: FiUploadCloud },
+    { label: t("navReports"), path: "/reports", icon: FiFileText },
+    { label: t("navAssistant"), path: "/assistant", icon: FiMic },
+  ];
+
   return (
-    <div className="sidebar-inner">
-      <div className="sidebar-label">WORKSPACE</div>
+    <div className={`sidebar-inner ${isOpen ? "open" : ""}`}>
+      <div className="sidebar-header-row">
+        <div className="sidebar-label">{t("navWorkspace")}</div>
+        <button
+          type="button"
+          className="sidebar-close-btn"
+          onClick={onClose}
+          aria-label={t("close")}
+        >
+          <FiX />
+        </button>
+      </div>
 
       <nav className="sidebar-nav" aria-label="Main navigation">
         {navigation.map((item) => {
@@ -30,6 +45,7 @@ function Sidebar() {
               key={item.path}
               to={item.path}
               end={item.end}
+              onClick={onClose}
               className={({ isActive }) =>
                 `sidebar-link${isActive ? " active" : ""}`
               }
@@ -47,15 +63,13 @@ function Sidebar() {
           <FiCpu />
         </div>
         <div>
-          <div className="sidebar-ai-title">MediLens AI</div>
-          <div className="sidebar-ai-subtitle">Your health companion</div>
+          <div className="sidebar-ai-title">{t("aiCompanionTitle")}</div>
+          <div className="sidebar-ai-subtitle">{t("aiCompanionSubtitle")}</div>
         </div>
         <span className="sidebar-ai-indicator" />
       </div>
 
-      <div className="sidebar-footer">
-        AI-generated health explanations are educational tools, not medical diagnoses.
-      </div>
+      <div className="sidebar-footer">{t("sidebarDisclaimer")}</div>
     </div>
   );
 }

@@ -1,850 +1,625 @@
-import { useState, useRef } from "react";
-import { useParams } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+  FiCpu,
+  FiGlobe,
+  FiMic,
+  FiSend,
+  FiShield,
+  FiSquare,
+  FiTrash2,
+  FiVolume2,
+  FiVolumeX,
+} from "react-icons/fi";
 import api from "../services/api";
 import ChatBubble from "../components/ChatBubble";
+import { useLanguage } from "../context/LanguageContext";
+import { useToast } from "../context/ToastContext";
 
-import {
-    FaMicrophone,
-    FaPaperPlane,
-    FaStop,
-    FaTrash,
-    FaLanguage
-} from "react-icons/fa";
+function cleanSpeechText(text) {
+  if (!text) return "";
+  return text
+    .replace(/^#{1,6}\s*/gm, "")
+    .replace(/\*\*(.*?)\*\*/g, "$1")
+    .replace(/\*(.*?)\*/g, "$1")
+    .replace(/`(.*?)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/^\s*[-*•]\s*/gm, "")
+    .replace(/^\s*\d+\.\s*/gm, "")
+    .replace(/^>\s*/gm, "")
+    .replace(/^[-*_]{3,}$/gm, "")
+    .replace(/\n+/g, ". ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 function VoiceAssistant() {
+  const { id: routePatientId } = useParams();
+  const [searchParams] = useSearchParams();
+  const routeReportId = searchParams.get("reportId") || "";
+  const navigate = useNavigate();
 
-    const { id } = useParams();
+  const { language, setLanguage, languageMeta, supportedLanguages, t } =
+    useLanguage();
+  const { showToast } = useToast();
 
-    const [question, setQuestion] = useState("");
-    const [messages, setMessages] = useState([]);
-    const [loading, setLoading] = useState(false);
-    const [listening, setListening] = useState(false);
-    const [language, setLanguage] = useState("English");
-    const [speaking, setSpeaking] = useState(false);
+  const [patients, setPatients] = useState([]);
+  const [selectedPatientId, setSelectedPatientId] = useState(
+    routePatientId || ""
+  );
+  const [patientReports, setPatientReports] = useState([]);
+  const [selectedReportId, setSelectedReportId] = useState(routeReportId);
 
-    const recognitionRef = useRef(null);
+  const [question, setQuestion] = useState("");
+  const [messages, setMessages] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [autoSpeak, setAutoSpeak] = useState(true);
+  const [voices, setVoices] = useState([]);
 
-    // ==================================================
-    // LANGUAGE SETTINGS
-    // ==================================================
+  const recognitionRef = useRef(null);
+  const chatEndRef = useRef(null);
 
-    const languageSettings = {
+  const speechRecognitionSupported =
+    typeof window !== "undefined" &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+  const speechSynthesisSupported =
+    typeof window !== "undefined" && "speechSynthesis" in window;
 
-        English: {
-            speech: "en-US",
-            placeholder: "Ask something about your medical report..."
-        },
+  useEffect(() => {
+    if (routePatientId) {
+      setSelectedPatientId(routePatientId);
+    }
+  }, [routePatientId]);
 
-        Tamil: {
-            speech: "ta-IN",
-            placeholder: "உங்கள் மருத்துவ அறிக்கை பற்றி கேளுங்கள்..."
-        },
+  useEffect(() => {
+    if (routeReportId) {
+      setSelectedReportId(routeReportId);
+    }
+  }, [routeReportId]);
 
-        Hindi: {
-            speech: "hi-IN",
-            placeholder: "अपनी मेडिकल रिपोर्ट के बारे में पूछें..."
-        },
+  // Load browser TTS voices reliably
+  useEffect(() => {
+    if (!speechSynthesisSupported) return undefined;
+    const loadVoices = () => {
+      setVoices(window.speechSynthesis.getVoices() || []);
+    };
+    loadVoices();
+    window.speechSynthesis.addEventListener("voiceschanged", loadVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener("voiceschanged", loadVoices);
+    };
+  }, [speechSynthesisSupported]);
 
-        Telugu: {
-            speech: "te-IN",
-            placeholder: "మీ వైద్య నివేదిక గురించి అడగండి..."
-        },
-
-        Malayalam: {
-            speech: "ml-IN",
-            placeholder: "നിങ്ങളുടെ മെഡിക്കൽ റിപ്പോർട്ടിനെക്കുറിച്ച് ചോദിക്കൂ..."
+  // Cleanup active voice/recognition on unmount
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // ignore
         }
+      }
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  // Scroll to bottom when messages update
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, loading]);
+
+  // Load all patients for context selector
+  useEffect(() => {
+    async function fetchPatients() {
+      try {
+        const res = await api.get("/patients");
+        const list = Array.isArray(res.data) ? res.data : [];
+        setPatients(list);
+        if (!routePatientId && list.length > 0 && !selectedPatientId) {
+          setSelectedPatientId(list[0]._id);
+        }
+      } catch (err) {
+        console.error("Failed to load patients:", err);
+      }
+    }
+    fetchPatients();
+  }, [routePatientId, selectedPatientId]);
+
+  // Load reports for selected patient
+  useEffect(() => {
+    async function fetchPatientReports() {
+      if (!selectedPatientId) {
+        setPatientReports([]);
+        return;
+      }
+      try {
+        const res = await api.get(`/patient/${selectedPatientId}/reports`);
+        const list = Array.isArray(res.data) ? res.data : [];
+        setPatientReports(list);
+        if (
+          routeReportId &&
+          list.some((item) => item._id === routeReportId)
+        ) {
+          setSelectedReportId(routeReportId);
+        } else {
+          setSelectedReportId("");
+        }
+      } catch (err) {
+        console.error("Failed to load patient reports:", err);
+        setPatientReports([]);
+      }
+    }
+    fetchPatientReports();
+  }, [selectedPatientId, routeReportId]);
+
+  const stopSpeaking = useCallback(() => {
+    if (speechSynthesisSupported) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeaking(false);
+  }, [speechSynthesisSupported]);
+
+  const speakAnswer = useCallback(
+    (text) => {
+      if (!speechSynthesisSupported) {
+        showToast(t("ttsUnsupported"), "warning");
+        return;
+      }
+
+      window.speechSynthesis.cancel();
+      const cleaned = cleanSpeechText(text);
+      if (!cleaned) return;
+
+      const utterance = new SpeechSynthesisUtterance(cleaned);
+      utterance.lang = languageMeta.speechLocale;
+      utterance.rate = 0.92;
+      utterance.pitch = 1;
+
+      const langPrefix = languageMeta.htmlLang.toLowerCase();
+      const availableVoices =
+        voices.length > 0 ? voices : window.speechSynthesis.getVoices();
+      const match = availableVoices.find(
+        (v) => v.lang && v.lang.toLowerCase().startsWith(langPrefix)
+      );
+      if (match) {
+        utterance.voice = match;
+      }
+
+      utterance.onstart = () => setSpeaking(true);
+      utterance.onend = () => setSpeaking(false);
+      utterance.onerror = () => setSpeaking(false);
+
+      window.speechSynthesis.speak(utterance);
+    },
+    [languageMeta, showToast, speechSynthesisSupported, t, voices]
+  );
+
+  async function askAI(overrideText) {
+    const queryText = (overrideText ?? question).trim();
+    if (!queryText) return;
+
+    if (!selectedPatientId) {
+      showToast(t("assistantNoPatientHint"), "warning");
+      return;
+    }
+
+    stopSpeaking();
+
+    const userMsg = {
+      sender: "user",
+      text: queryText,
+      timestamp: new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
     };
 
+    const historyPayload = messages.slice(-6).map((m) => ({
+      sender: m.sender,
+      text: m.text,
+    }));
 
-    // ==================================================
-    // CLEAN AI TEXT BEFORE SPEAKING
-    // ==================================================
+    setMessages((prev) => [...prev, userMsg]);
+    if (overrideText === undefined) {
+      setQuestion("");
+    }
+    setLoading(true);
 
-    function cleanText(text) {
+    try {
+      const response = await api.post(`/assistant/${selectedPatientId}`, {
+        question: queryText,
+        language,
+        report_id: selectedReportId || null,
+        history: historyPayload,
+      });
 
-        if (!text) return "";
+      const aiAnswer = response.data?.answer || "No response received.";
+      const aiMsg = {
+        sender: "ai",
+        text: aiAnswer,
+        timestamp: new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+      };
 
-        let cleaned = text;
+      setMessages((prev) => [...prev, aiMsg]);
 
-        // Remove markdown headings
-        cleaned = cleaned.replace(/^#{1,6}\s*/gm, "");
+      if (autoSpeak && speechSynthesisSupported) {
+        speakAnswer(aiAnswer);
+      }
+    } catch (err) {
+      console.error("Assistant error:", err);
+      const fallbackError =
+        err.response?.data?.detail ||
+        "Unable to contact MediLens AI right now. Please try again.";
+      setMessages((prev) => [
+        ...prev,
+        {
+          sender: "ai",
+          text: fallbackError,
+          timestamp: new Date().toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+        },
+      ]);
+      showToast(fallbackError, "error");
+    } finally {
+      setLoading(false);
+    }
+  }
 
-        // Remove bold
-        cleaned = cleaned.replace(/\*\*(.*?)\*\*/g, "$1");
-
-        // Remove italic
-        cleaned = cleaned.replace(/\*(.*?)\*/g, "$1");
-
-        // Remove inline code
-        cleaned = cleaned.replace(/`(.*?)`/g, "$1");
-
-        // Remove markdown links
-        cleaned = cleaned.replace(
-            /\[([^\]]+)\]\([^)]+\)/g,
-            "$1"
-        );
-
-        // Remove bullet points
-        cleaned = cleaned.replace(/^\s*[-*•]\s*/gm, "");
-
-        // Remove numbered list formatting
-        cleaned = cleaned.replace(/^\s*\d+\.\s*/gm, "");
-
-        // Remove blockquotes
-        cleaned = cleaned.replace(/^>\s*/gm, "");
-
-        // Remove horizontal lines
-        cleaned = cleaned.replace(/^[-*_]{3,}$/gm, "");
-
-        // Replace new lines with pauses
-        cleaned = cleaned.replace(/\n+/g, ". ");
-
-        // Remove extra spaces
-        cleaned = cleaned.replace(/\s+/g, " ");
-
-        return cleaned.trim();
+  function toggleListening() {
+    if (!speechRecognitionSupported) {
+      showToast(t("speechUnsupported"), "warning");
+      return;
     }
 
-
-    // ==================================================
-    // STOP AI SPEAKING
-    // ==================================================
-
-    function stopSpeaking() {
-
-        if ("speechSynthesis" in window) {
-
-            window.speechSynthesis.cancel();
-
-            setSpeaking(false);
-        }
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      return;
     }
 
+    stopSpeaking();
 
-    // ==================================================
-    // SPEAK AI RESPONSE
-    // ==================================================
+    const SpeechRecognitionClass =
+      window.SpeechRecognition || window.webkitSpeechRecognition;
+    const recognition = new SpeechRecognitionClass();
+    recognitionRef.current = recognition;
+    recognition.lang = languageMeta.speechLocale;
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
 
-    function speakAnswer(text) {
+    recognition.onstart = () => setListening(true);
 
-        if (!("speechSynthesis" in window)) {
+    recognition.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+      if (transcript) {
+        setQuestion(transcript);
+        askAI(transcript);
+      } else {
+        showToast(t("micNoSpeechError"), "warning");
+      }
+    };
 
-            alert(
-                "Text-to-speech is not supported in this browser."
-            );
+    recognition.onerror = (event) => {
+      setListening(false);
+      recognitionRef.current = null;
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        showToast(t("micPermissionError"), "error");
+      } else if (event.error === "no-speech") {
+        showToast(t("micNoSpeechError"), "warning");
+      } else if (event.error !== "aborted") {
+        showToast(t("micGenericError"), "error");
+      }
+    };
 
-            return;
-        }
+    recognition.onend = () => {
+      setListening(false);
+      recognitionRef.current = null;
+    };
 
-        // Stop previous speech
-        window.speechSynthesis.cancel();
-
-        const cleanedText = cleanText(text);
-
-        if (!cleanedText) return;
-
-        const speech =
-            new SpeechSynthesisUtterance(cleanedText);
-
-        speech.lang =
-            languageSettings[language].speech;
-
-        speech.rate = 0.88;
-        speech.pitch = 1;
-        speech.volume = 1;
-
-        const voices =
-            window.speechSynthesis.getVoices();
-
-        const languageCode =
-            languageSettings[language]
-                .speech
-                .split("-")[0]
-                .toLowerCase();
-
-        const matchingVoice =
-            voices.find(
-                (voice) =>
-                    voice.lang &&
-                    voice.lang
-                        .toLowerCase()
-                        .startsWith(languageCode)
-            );
-
-        if (matchingVoice) {
-            speech.voice = matchingVoice;
-        }
-
-        speech.onstart = () => {
-            setSpeaking(true);
-        };
-
-        speech.onend = () => {
-            setSpeaking(false);
-        };
-
-        speech.onerror = () => {
-            setSpeaking(false);
-        };
-
-        window.speechSynthesis.speak(speech);
+    try {
+      recognition.start();
+    } catch (err) {
+      console.error("Failed to start speech recognition:", err);
+      setListening(false);
+      showToast(t("micGenericError"), "error");
     }
+  }
 
-
-    // ==================================================
-    // ASK AI
-    // ==================================================
-
-    async function askAI(text = question) {
-
-        if (!text || text.trim() === "") {
-            return;
-        }
-
-        try {
-
-            setLoading(true);
-
-            // Stop previous speech
-            stopSpeaking();
-
-            const response = await api.post(
-                `/assistant/${id}`,
-                {
-                    question: text,
-                    language: language
-                }
-            );
-
-            const aiAnswer =
-                response.data.answer;
-
-            // Add user + AI messages
-            setMessages((previousMessages) => [
-
-                ...previousMessages,
-
-                {
-                    sender: "user",
-                    text: text
-                },
-
-                {
-                    sender: "ai",
-                    text: aiAnswer
-                }
-
-            ]);
-
-            // Speak AI answer
-            speakAnswer(aiAnswer);
-
-            // Clear input
-            setQuestion("");
-
-        }
-
-        catch (error) {
-
-            console.log("AI Error:", error);
-
-            setMessages((previousMessages) => [
-
-                ...previousMessages,
-
-                {
-                    sender: "ai",
-                    text:
-                        "Sorry, I was unable to contact the AI assistant."
-                }
-
-            ]);
-
-        }
-
-        finally {
-
-            setLoading(false);
-        }
+  function clearChat() {
+    stopSpeaking();
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
     }
+    setListening(false);
+    setMessages([]);
+    setQuestion("");
+  }
 
-
-    // ==================================================
-    // VOICE INPUT
-    // ==================================================
-
-    function startListening() {
-
-        if (!("webkitSpeechRecognition" in window)) {
-
-            alert(
-                "Speech recognition is not supported. Please use Google Chrome."
-            );
-
-            return;
-        }
-
-        // If already listening → STOP
-        if (listening && recognitionRef.current) {
-
-            recognitionRef.current.stop();
-
-            setListening(false);
-
-            return;
-        }
-
-        const recognition =
-            new window.webkitSpeechRecognition();
-
-        recognitionRef.current = recognition;
-
-        recognition.lang =
-            languageSettings[language].speech;
-
-        recognition.interimResults = false;
-
-        recognition.maxAlternatives = 1;
-
-        recognition.onstart = () => {
-
-            setListening(true);
-        };
-
-        recognition.onresult = (event) => {
-
-            const text =
-                event.results[0][0].transcript;
-
-            setQuestion(text);
-
-            // Automatically ask AI
-            askAI(text);
-        };
-
-        recognition.onend = () => {
-
-            setListening(false);
-
-            recognitionRef.current = null;
-        };
-
-        recognition.onerror = (error) => {
-
-            console.log(
-                "Speech recognition error:",
-                error
-            );
-
-            setListening(false);
-
-            recognitionRef.current = null;
-        };
-
-        recognition.start();
+  function handlePatientChange(nextId) {
+    setSelectedPatientId(nextId);
+    setSelectedReportId("");
+    setMessages([]);
+    if (nextId) {
+      navigate(`/assistant/${nextId}`, { replace: true });
+    } else {
+      navigate("/assistant", { replace: true });
     }
+  }
 
+  const quickPrompts = [
+    { label: t("quickQ1Label"), prompt: t("quickQ1Prompt") },
+    { label: t("quickQ2Label"), prompt: t("quickQ2Prompt") },
+    { label: t("quickQ3Label"), prompt: t("quickQ3Prompt") },
+    { label: t("quickQ4Label"), prompt: t("quickQ4Prompt") },
+  ];
 
-    // ==================================================
-    // STOP LISTENING
-    // ==================================================
+  return (
+    <div className="ml-page">
+      <header className="ml-page-header">
+        <div>
+          <div className="ml-eyebrow">
+            <FiMic />
+            <span>{t("assistantEyebrow")}</span>
+          </div>
+          <h1>{t("assistantTitle")}</h1>
+          <p>{t("assistantSubtitle")}</p>
+        </div>
 
-    function stopListening() {
+        <div className="assistant-header-controls">
+          <button
+            type="button"
+            className={`ml-btn ml-btn-sm ${
+              autoSpeak ? "ml-btn-teal" : "ml-btn-ghost"
+            }`}
+            onClick={() => {
+              if (autoSpeak) stopSpeaking();
+              setAutoSpeak((prev) => !prev);
+            }}
+          >
+            {autoSpeak ? <FiVolume2 /> : <FiVolumeX />}
+            <span>{t("autoSpeakLabel")}</span>
+          </button>
 
-        if (recognitionRef.current) {
+          <button
+            type="button"
+            className="ml-btn ml-btn-ghost ml-btn-sm"
+            onClick={clearChat}
+          >
+            <FiTrash2 />
+            <span>{t("clearChat")}</span>
+          </button>
+        </div>
+      </header>
 
-            recognitionRef.current.stop();
+      <section className="ml-glass-card assistant-shell">
+        {/* Context Bar */}
+        <div className="assistant-context-bar">
+          <div className="assistant-context-field">
+            <label htmlFor="assistant-patient">{t("selectPatientContext")}</label>
+            <select
+              id="assistant-patient"
+              className="ml-select"
+              value={selectedPatientId}
+              onChange={(e) => handlePatientChange(e.target.value)}
+            >
+              <option value="">{t("selectPatientOption")}</option>
+              {patients.map((pat) => (
+                <option key={pat._id} value={pat._id}>
+                  {pat.name} ({pat.age}, {pat.gender})
+                </option>
+              ))}
+            </select>
+          </div>
 
-            recognitionRef.current = null;
-        }
+          <div className="assistant-context-field">
+            <label htmlFor="assistant-report">{t("selectReportContext")}</label>
+            <select
+              id="assistant-report"
+              className="ml-select"
+              value={selectedReportId}
+              onChange={(e) => setSelectedReportId(e.target.value)}
+              disabled={!selectedPatientId || patientReports.length === 0}
+            >
+              <option value="">{t("latestReportOption")}</option>
+              {patientReports.map((rep) => (
+                <option key={rep._id} value={rep._id}>
+                  {rep.filename} (
+                  {rep.uploaded_at
+                    ? new Date(rep.uploaded_at).toLocaleDateString()
+                    : "N/A"}
+                  )
+                </option>
+              ))}
+            </select>
+          </div>
 
-        setListening(false);
-    }
+          <div className="assistant-context-field">
+            <label htmlFor="assistant-lang">
+              <FiGlobe /> {t("languageLabel")}
+            </label>
+            <select
+              id="assistant-lang"
+              className="ml-select"
+              value={language}
+              onChange={(e) => {
+                stopSpeaking();
+                setLanguage(e.target.value);
+              }}
+            >
+              {supportedLanguages.map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.nativeLabel} ({lang.code})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
 
+        {/* Chat Messages Area */}
+        <div className="assistant-chat-area">
+          {messages.length === 0 ? (
+            <div className="assistant-welcome">
+              <div className="assistant-welcome-icon">
+                <FiCpu />
+              </div>
+              <h3>{t("assistantWelcomeTitle")}</h3>
+              <p>{t("assistantWelcomeDesc")}</p>
+              {!selectedPatientId && (
+                <span className="ml-badge ml-badge-cyan">
+                  {t("assistantNoPatientHint")}
+                </span>
+              )}
 
-    // ==================================================
-    // CLEAR CHAT
-    // ==================================================
+              <div className="assistant-quick-grid">
+                {quickPrompts.map((item) => (
+                  <button
+                    type="button"
+                    key={item.label}
+                    className="ml-chip-btn"
+                    onClick={() => askAI(item.prompt)}
+                    disabled={!selectedPatientId || loading}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <>
+              {messages.map((msg, idx) => (
+                <ChatBubble
+                  key={`${msg.sender}-${idx}`}
+                  sender={msg.sender}
+                  text={msg.text}
+                  timestamp={msg.timestamp}
+                  onReplay={
+                    msg.sender === "ai" ? (txt) => speakAnswer(txt) : undefined
+                  }
+                />
+              ))}
 
-    function clearChat() {
-
-        stopSpeaking();
-
-        stopListening();
-
-        setMessages([]);
-
-        setQuestion("");
-    }
-
-
-    // ==================================================
-    // QUICK QUESTIONS
-    // ==================================================
-
-    function quickQuestion(text) {
-
-        setQuestion(text);
-
-        askAI(text);
-    }
-
-
-    // ==================================================
-    // CHANGE LANGUAGE
-    // ==================================================
-
-    function changeLanguage(event) {
-
-        stopSpeaking();
-
-        stopListening();
-
-        setLanguage(event.target.value);
-    }
-
-
-    // ==================================================
-    // UI
-    // ==================================================
-
-    return (
-
-        <div className="container mt-4 mb-5">
-
-            <div className="card shadow-lg border-0">
-
-
-                {/* =====================================
-                    HEADER
-                ===================================== */}
-
-                <div
-                    className="card-header bg-primary text-white p-3"
-                    style={{
-                        borderRadius: "8px 8px 0 0"
-                    }}
-                >
-
-                    <div className="d-flex justify-content-between align-items-center">
-
-                        <div>
-
-                            <h3 className="mb-1">
-
-                                🤖 MediLens AI Assistant
-
-                            </h3>
-
-                            <small>
-
-                                Understand your medical report
-                                in simple language
-
-                            </small>
-
-                        </div>
-
-
-                        {/* LANGUAGE */}
-
-                        <div className="d-flex align-items-center">
-
-                            <FaLanguage
-                                className="me-2"
-                                size={22}
-                            />
-
-                            <select
-                                className="form-select form-select-sm"
-                                style={{
-                                    width: "140px"
-                                }}
-                                value={language}
-                                onChange={changeLanguage}
-                            >
-
-                                <option value="English">
-                                    English
-                                </option>
-
-                                <option value="Tamil">
-                                    தமிழ்
-                                </option>
-
-                                <option value="Hindi">
-                                    हिन्दी
-                                </option>
-
-                                <option value="Telugu">
-                                    తెలుగు
-                                </option>
-
-                                <option value="Malayalam">
-                                    മലയാളം
-                                </option>
-
-                            </select>
-
-                        </div>
-
-                    </div>
-
+              {loading && (
+                <div className="assistant-thinking">
+                  <span className="assistant-pulse" />
+                  <span>{t("aiThinkingStatus")}</span>
                 </div>
-
-
-                {/* =====================================
-                    CHAT AREA
-                ===================================== */}
-
-                <div
-                    className="card-body"
-                    style={{
-                        height: "450px",
-                        overflowY: "auto",
-                        background: "#f5f9ff"
-                    }}
-                >
-
-                    {/* EMPTY STATE */}
-
-                    {messages.length === 0 && (
-
-                        <div
-                            className="text-center text-muted mt-4"
-                        >
-
-                            <div
-                                style={{
-                                    fontSize: "55px"
-                                }}
-                            >
-                                🩺
-                            </div>
-
-                            <h4>
-
-                                Hello! 👋
-
-                            </h4>
-
-                            <p>
-
-                                I can understand your medical
-                                report and explain the important
-                                points in simple language.
-
-                            </p>
-
-                            <p className="small">
-
-                                Language:
-
-                                {" "}
-
-                                <strong>
-                                    {language}
-                                </strong>
-
-                            </p>
-
-
-                            {/* QUICK QUESTIONS */}
-
-                            <div className="d-flex flex-wrap justify-content-center gap-2 mt-3">
-
-                                <button
-                                    className="btn btn-outline-primary btn-sm"
-                                    onClick={() =>
-                                        quickQuestion(
-                                            "Analyze my complete medical report and give me a very short overall health summary. Mention only the most important abnormal findings, important good findings, and what I should do next. Do not read the entire report."
-                                        )
-                                    }
-                                >
-
-                                    📋 Health Summary
-
-                                </button>
-
-
-                                <button
-                                    className="btn btn-outline-danger btn-sm"
-                                    onClick={() =>
-                                        quickQuestion(
-                                            "Analyze my complete medical report and tell me only the 2 to 4 most important findings that need attention. Explain them in very simple language. Do not list the whole report."
-                                        )
-                                    }
-                                >
-
-                                    ⚠️ Important Findings
-
-                                </button>
-
-
-                                <button
-                                    className="btn btn-outline-success btn-sm"
-                                    onClick={() =>
-                                        quickQuestion(
-                                            "Look at my complete medical report and tell me only the most important healthy or normal findings. Do not list every normal test."
-                                        )
-                                    }
-                                >
-
-                                    ✅ Good News
-
-                                </button>
-
-
-                                <button
-                                    className="btn btn-outline-warning btn-sm"
-                                    onClick={() =>
-                                        quickQuestion(
-                                            "Based on my complete medical report, give me only 2 or 3 simple general things I should do next. Do not repeat the report."
-                                        )
-                                    }
-                                >
-
-                                    💡 What Should I Do?
-
-                                </button>
-
-                            </div>
-
-                        </div>
-
-                    )}
-
-
-                    {/* MESSAGES */}
-
-                    {messages.map((msg, index) => (
-
-                        <ChatBubble
-                            key={index}
-                            sender={msg.sender}
-                            text={msg.text}
-                        />
-
-                    ))}
-
-
-                    {/* LOADING */}
-
-                    {loading && (
-
-                        <div className="text-primary mt-3">
-
-                            🤖 MediLens AI is analyzing
-                            your report...
-
-                        </div>
-
-                    )}
-
-                </div>
-
-
-                {/* =====================================
-                    QUICK ACTIONS
-                ===================================== */}
-
-                <div className="px-3 pt-3">
-
-                    <div className="d-flex flex-wrap gap-2">
-
-                        <button
-                            className="btn btn-outline-primary btn-sm"
-                            onClick={() =>
-                                quickQuestion(
-                                    "Give me a very short overall health summary based on my complete medical report. Mention only the important points."
-                                )
-                            }
-                        >
-                            📋 Summary
-                        </button>
-
-
-                        <button
-                            className="btn btn-outline-danger btn-sm"
-                            onClick={() =>
-                                quickQuestion(
-                                    "Tell me the most important abnormal findings in my medical report and explain them simply."
-                                )
-                            }
-                        >
-                            ⚠️ Concerns
-                        </button>
-
-
-                        <button
-                            className="btn btn-outline-success btn-sm"
-                            onClick={() =>
-                                quickQuestion(
-                                    "Tell me the important good or healthy findings in my medical report."
-                                )
-                            }
-                        >
-                            ✅ Good News
-                        </button>
-
-
-                        <button
-                            className="btn btn-outline-warning btn-sm"
-                            onClick={() =>
-                                quickQuestion(
-                                    "Give me 2 or 3 simple general health suggestions based on my medical report."
-                                )
-                            }
-                        >
-                            🥗 Advice
-                        </button>
-
-                    </div>
-
-                </div>
-
-
-                {/* =====================================
-                    INPUT
-                ===================================== */}
-
-                <div className="card-footer bg-white">
-
-                    <textarea
-                        className="form-control"
-                        rows="3"
-                        placeholder={
-                            languageSettings[language]
-                                .placeholder
-                        }
-                        value={question}
-                        onChange={(e) =>
-                            setQuestion(e.target.value)
-                        }
-                    />
-
-                    <br />
-
-
-                    <div className="d-flex gap-2">
-
-
-                        {/* SEND */}
-
-                        <button
-                            className="btn btn-primary"
-                            onClick={() => askAI()}
-                            disabled={
-                                loading ||
-                                question.trim() === ""
-                            }
-                            title="Ask AI"
-                        >
-
-                            <FaPaperPlane />
-
-                        </button>
-
-
-                        {/* MICROPHONE */}
-
-                        <button
-                            className={`btn ${
-                                listening
-                                    ? "btn-danger"
-                                    : "btn-success"
-                            }`}
-                            onClick={startListening}
-                            disabled={loading}
-                            title={
-                                listening
-                                    ? "Stop listening"
-                                    : "Speak"
-                            }
-                        >
-
-                            {listening ? (
-                                <FaStop />
-                            ) : (
-                                <FaMicrophone />
-                            )}
-
-                        </button>
-
-
-                        {/* STOP AI VOICE */}
-
-                        <button
-                            className="btn btn-warning"
-                            onClick={stopSpeaking}
-                            title="Stop AI speaking"
-                            disabled={!speaking}
-                        >
-
-                            <FaStop />
-
-                        </button>
-
-
-                        {/* CLEAR */}
-
-                        <button
-                            className="btn btn-secondary"
-                            onClick={clearChat}
-                            title="Clear conversation"
-                        >
-
-                            <FaTrash />
-
-                        </button>
-
-                    </div>
-
-
-                    {/* STATUS */}
-
-                    <div className="mt-2">
-
-                        {listening && (
-
-                            <small className="text-danger">
-
-                                🎤 Listening...
-
-                            </small>
-
-                        )}
-
-                        {speaking && (
-
-                            <small className="text-primary ms-3">
-
-                                🔊 AI is speaking...
-
-                            </small>
-
-                        )}
-
-                    </div>
-
-
-                    {/* DISCLAIMER */}
-
-                    <small className="text-muted d-block mt-2">
-
-                        ⚠️ MediLens AI provides educational
-                        information only. It does not replace
-                        professional medical advice or diagnosis.
-
-                    </small>
-
-                </div>
-
+              )}
+              <div ref={chatEndRef} />
+            </>
+          )}
+        </div>
+
+        {/* Quick Prompts Bar when chat is active */}
+        {messages.length > 0 && (
+          <div className="assistant-quick-strip">
+            {quickPrompts.map((item) => (
+              <button
+                type="button"
+                key={item.label}
+                className="ml-chip-btn ml-chip-btn-sm"
+                onClick={() => askAI(item.prompt)}
+                disabled={!selectedPatientId || loading}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Composer */}
+        <div className="assistant-composer">
+          <textarea
+            className="ml-textarea"
+            rows={2}
+            placeholder={t("assistantPlaceholder")}
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                askAI();
+              }
+            }}
+          />
+
+          <div className="assistant-composer-actions">
+            <div className="assistant-status-indicators">
+              {listening && (
+                <span className="status-pill status-pill-danger">
+                  ● {t("listeningStatus")}
+                </span>
+              )}
+              {speaking && (
+                <span className="status-pill status-pill-cyan">
+                  ● {t("speakingStatus")}
+                </span>
+              )}
+              {!speechRecognitionSupported && (
+                <span className="assistant-hint-text">
+                  {t("speechUnsupported")}
+                </span>
+              )}
             </div>
 
+            <div className="ml-row-actions">
+              <button
+                type="button"
+                className={`ml-btn ${
+                  listening ? "ml-btn-danger" : "ml-btn-teal"
+                }`}
+                onClick={toggleListening}
+                disabled={loading}
+                title={listening ? t("stopMic") : t("startMic")}
+              >
+                {listening ? <FiSquare /> : <FiMic />}
+                <span>{listening ? t("stopMic") : t("startMic")}</span>
+              </button>
+
+              {speaking && (
+                <button
+                  type="button"
+                  className="ml-btn ml-btn-outline"
+                  onClick={stopSpeaking}
+                >
+                  <FiSquare />
+                  <span>{t("stopSpeaking")}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="ml-btn ml-btn-primary"
+                onClick={() => askAI()}
+                disabled={loading || !question.trim()}
+              >
+                <FiSend />
+                <span>{t("sendMessage")}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="ml-safety-banner mt-2">
+            <FiShield />
+            <span>{t("medicalDisclaimerShort")}</span>
+          </div>
         </div>
-    );
+      </section>
+    </div>
+  );
 }
 
 export default VoiceAssistant;
